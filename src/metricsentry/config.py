@@ -33,8 +33,14 @@ class KafkaConfig:
 
 @dataclass
 class MLflowConfig:
+    # The model registry (versions + champion alias) needs a DB-backed store, so
+    # we default to sqlite. The docker-compose stack points this at the MLflow
+    # tracking server instead. Artifacts are written under a separate root.
     tracking_uri: str = field(
-        default_factory=lambda: _env("MLFLOW_TRACKING_URI", f"file://{WORK_DIR / 'mlruns'}")
+        default_factory=lambda: _env("MLFLOW_TRACKING_URI", f"sqlite:///{WORK_DIR / 'mlflow' / 'mlflow.db'}")
+    )
+    artifact_root: str = field(
+        default_factory=lambda: _env("MLFLOW_ARTIFACT_ROOT", f"file://{WORK_DIR / 'mlflow' / 'artifacts'}")
     )
     experiment: str = field(default_factory=lambda: _env("MLFLOW_EXPERIMENT", "metricsentry"))
     registered_model: str = field(

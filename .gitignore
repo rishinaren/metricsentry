@@ -1,0 +1,50 @@
+# Work dir lives outside the repo, but ignore it if symlinked in
+/home/user/metricsentry_work/
+metricsentry_work/
+
+# Virtual envs
+.venv/
+.venv_airflow/
+venv/
+env/
+
+# Data, models, checkpoints, runtime state (never commit)
+data/*.parquet
+data/*.csv.gz
+*.npz
+*.pt
+*.ckpt
+checkpoints/
+mlruns/
+mlflow/
+*.db
+airflow_home/
+dag_runs/
+spark-warehouse/
+ivy/
+
+# Bench outputs
+*_results.json
+throughput_*.json
+latency*.json
+/tmp/ms_*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Env
+.env
+
+# NOTE: tests/fixtures/tiny_series.csv IS committed on purpose (CI needs it).
+!tests/fixtures/tiny_series.csv

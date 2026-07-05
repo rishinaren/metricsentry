@@ -1,0 +1,122 @@
+# Full MetricSentry stack: Kafka + MLflow + Airflow + Spark scorer.
+#
+# Ships as an artifact. It is NOT the path used for the benchmarks in this repo
+# (the sandbox has no Docker daemon); those were measured against native
+# process-local services, documented in BENCHMARKS.md. This compose file is the
+# reproducible "run it anywhere with Docker" deployment of the same components.
+#
+#   docker compose up -d kafka mlflow
+#   docker compose up -d airflow-init && docker compose up -d airflow-scheduler airflow-webserver
+#   docker compose run --rm scorer            # start the streaming scorer
+#
+# Shared config for all Airflow + scorer services (top-level extension anchor).
+x-app: &app
+  build: .
+  image: metricsentry:latest
+  environment: &app-env
+    KAFKA_BROKERS: "kafka:9092"
+    MLFLOW_TRACKING_URI: "http://mlflow:5000"
+    AIRFLOW_HOME: /opt/airflow
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/metricsentry/airflow/dags
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    METRICSENTRY_PYTHON: /usr/local/bin/python
+    METRICSENTRY_REPO: /opt/metricsentry
+    METRICSENTRY_WORK: /opt/metricsentry_work
+  volumes:
+    - ./:/opt/metricsentry
+    - ms-work:/opt/metricsentry_work
+  depends_on:
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
+
+services:
+  kafka:
+    image: bitnami/kafka:3.7
+    environment:
+      KAFKA_CFG_NODE_ID: "1"
+      KAFKA_CFG_PROCESS_ROLES: "broker,controller"
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_CFG_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_CFG_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092"
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # Creates the topics once Kafka is healthy.
+  kafka-setup:
+    image: bitnami/kafka:3.7
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic metricsentry.metrics --partitions 3 --replication-factor 1
+        kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic metricsentry.alerts  --partitions 3 --replication-factor 1
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 10
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow-data:/mlflow
+
+  airflow-init:
+    <<: *app
+    entrypoint: ["/bin/bash", "-c", "airflow db migrate && airflow users create --username admin --password admin --firstname a --lastname b --role Admin --email admin@example.com || true"]
+    restart: "no"
+
+  airflow-scheduler:
+    <<: *app
+    command: airflow scheduler
+    restart: unless-stopped
+
+  airflow-webserver:
+    <<: *app
+    command: airflow webserver
+    ports:
+      - "8110:8080"
+    restart: unless-stopped
+
+  # Spark Structured Streaming scorer (continuous mode).
+  scorer:
+    <<: *app
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command: >
+      python -m metricsentry.streaming.spark_scorer
+      --model-dir /opt/metricsentry_work/models/serving
+      --mode continuous --processing-time "1 seconds" --max-seconds 86400
+    restart: unless-stopped
+
+volumes:
+  mlflow-data:
+  ms-work:

@@ -60,6 +60,35 @@ def featurize_window(window: np.ndarray) -> np.ndarray:
     ], dtype=np.float64)
 
 
+def featurize_batch(windows: np.ndarray) -> np.ndarray:
+    """Vectorized featurization of many windows at once.
+
+    windows: 2-D array [n, W] (each row oldest..newest).
+    Returns [n, N_FEATURES]. Equivalent to calling featurize_window per row but
+    without a Python loop -- this is what the streaming scorer uses per batch.
+    """
+    W = np.asarray(windows, dtype=np.float64)
+    n, w = W.shape
+    last = W[:, -1]
+    mean = W.mean(axis=1)
+    std = W.std(axis=1)
+    wmin = W.min(axis=1)
+    wmax = W.max(axis=1)
+    prev = W[:, -2] if w > 1 else last
+    diffs = np.diff(W, axis=1) if w > 1 else np.zeros((n, 1))
+    mean_abs_diff = np.abs(diffs).mean(axis=1)
+    # least-squares slope over index axis, vectorized
+    x = np.arange(w, dtype=np.float64)
+    xm = x.mean()
+    denom = ((x - xm) ** 2).sum()
+    slope = ((W - mean[:, None]) * (x - xm)).sum(axis=1) / (denom + _EPS)
+    return np.column_stack([
+        last, mean, std, wmin, wmax, wmax - wmin,
+        last - mean, (last - mean) / (std + _EPS),
+        last - prev, mean_abs_diff, slope, last / (mean + _EPS),
+    ]).astype(np.float64)
+
+
 def build_matrix(values: np.ndarray, labels: np.ndarray, window: int):
     """Slide over a full series; emit (X, y) for every position with >= window
     samples of history. Label of a window is the label of its final point.
